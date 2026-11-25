@@ -33,6 +33,7 @@ public class OrderItem {
     private String productName;
     private String productImageUrl;
     private BigDecimal unitPrice;
+    private BigDecimal unitCost;
     private Integer quantity;
     private BigDecimal totalPrice;
 }

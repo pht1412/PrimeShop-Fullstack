@@ -1,6 +1,6 @@
 export interface Revenue {
-  id: string;
-  createAt: string;
+  id: number;
+  createdAt: string;
   exportCount: number;
   exportProfit: number;
   exportRevenue: number;
@@ -11,5 +11,18 @@ export interface Revenue {
   profitMargin: number;
   totalProfit: number;
   totalRevenue: number;
-  updateAt: string;
+  updatedAt: string;
+}
+
+export interface RevenueOrder {
+  orderId: number;
+  deliveredAt: string;
+  revenue: number;
+  costOfGoods: number | null;
+  profit: number | null;
+  items: Array<{
+    productName: string;
+    quantity: number;
+    totalPrice: number;
+  }>;
 }

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -31,6 +33,7 @@ import com.primeshop.cart.CartRepo;
 import com.primeshop.delivery.DeliveryTracking;
 import com.primeshop.delivery.DeliveryTrackingRepository;
 import com.primeshop.order.Order;
+import com.primeshop.order.OrderItem;
 import com.primeshop.order.OrderRepo;
 import com.primeshop.order.OrderRequest;
 import com.primeshop.order.OrderResponse;
@@ -74,6 +77,20 @@ class OrderServiceTest {
         ReflectionTestUtils.setField(orderService, "sellerRepo", sellerRepo);
         ReflectionTestUtils.setField(orderService, "voucherService", voucherService);
         ReflectionTestUtils.setField(orderService, "trackingRepo", trackingRepo);
+        lenient().when(orderRepo.findByIdForUpdate(org.mockito.ArgumentMatchers.anyLong()))
+            .thenAnswer(invocation -> orderRepo.findById(invocation.getArgument(0)));
+        lenient().when(productRepo.findByIdForUpdate(org.mockito.ArgumentMatchers.anyLong()))
+            .thenAnswer(invocation -> {
+                List<CartItem> cartItems = cartItemRepo.findByCart(cart);
+                if (cartItems == null) {
+                    return Optional.empty();
+                }
+                Long productId = invocation.getArgument(0);
+                return cartItems.stream()
+                    .map(CartItem::getProduct)
+                    .filter(product -> product.getId().equals(productId))
+                    .findFirst();
+            });
 
         buyer = new User();
         buyer.setId(1L);
@@ -111,6 +128,15 @@ class OrderServiceTest {
         assertEquals(PaymentStatus.PENDING, orders.get(0).getPaymentStatus());
         verify(orderRepo, times(2)).save(any(Order.class));
         verify(cartItemRepo).deleteAll(items);
+    }
+
+    @Test
+    void createOrderRejectsOfficialProductsWithoutCost() {
+        Product product = product(11L, SellerProfile.OFFICIAL_SHOP_NAME, 3L);
+        product.setUnitCost(null);
+        when(cartItemRepo.findByCart(cart)).thenReturn(List.of(cartItem(product, 1, "100.00")));
+
+        assertThrows(ResponseStatusException.class, () -> orderService.createOrder(validRequest()));
     }
 
     @Test
@@ -168,6 +194,45 @@ class OrderServiceTest {
     }
 
     @Test
+    void successfulDeliveryIncrementsSoldAndRecordsNetRevenueOnlyOnce() {
+        Order order = order(99L, OrderStatus.SHIPPED, Order.PaymentType.CASH);
+        order.setCreatedAt(LocalDateTime.now().minusMonths(1));
+        order.setTotalAmount(new BigDecimal("200.00"));
+        order.setFinalAmount(new BigDecimal("180.00"));
+
+        Product product = product(10L, SellerProfile.OFFICIAL_SHOP_NAME, 2L);
+        product.setPrice(new BigDecimal("100.00"));
+        product.setUnitCost(new BigDecimal("80.00"));
+        product.setSold(4);
+        OrderItem orderItem = new OrderItem();
+        orderItem.setProduct(product);
+        orderItem.setQuantity(2);
+        order.getOrderItems().add(orderItem);
+
+        when(orderRepo.findById(99L)).thenReturn(Optional.of(order));
+        when(orderRepo.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        orderService.updateDeliveryOrderStatus(99L, OrderStatus.DELIVERED, null, null, true);
+        orderService.updateDeliveryOrderStatus(99L, OrderStatus.DELIVERED, null, null, true);
+
+        assertEquals(6, product.getSold());
+        verify(productRepo, times(1)).save(product);
+
+        ArgumentCaptor<BigDecimal> revenueCaptor = ArgumentCaptor.forClass(BigDecimal.class);
+        ArgumentCaptor<BigDecimal> profitCaptor = ArgumentCaptor.forClass(BigDecimal.class);
+        ArgumentCaptor<String> periodCaptor = ArgumentCaptor.forClass(String.class);
+        verify(revenueService, times(1)).updateRevenueFromOrder(
+            revenueCaptor.capture(),
+            profitCaptor.capture(),
+            periodCaptor.capture()
+        );
+        assertEquals(new BigDecimal("180.00"), revenueCaptor.getValue());
+        assertEquals(0, new BigDecimal("20.00").compareTo(profitCaptor.getValue()));
+        assertEquals(LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM")),
+            periodCaptor.getValue());
+    }
+
+    @Test
     void customerCanConfirmReceiptOnlyForTheirDeliveredOrder() {
         Order order = order(99L, OrderStatus.DELIVERED, Order.PaymentType.CASH);
         when(orderRepo.findById(99L)).thenReturn(Optional.of(order));
@@ -205,6 +270,7 @@ class OrderServiceTest {
         product.setActive(true);
         product.setStatus(Product.ProductStatus.APPROVED);
         product.setStock(5);
+        product.setUnitCost(new BigDecimal("50.00"));
         product.setImageUrl("image.png");
         return product;
     }
@@ -215,6 +281,12 @@ class OrderServiceTest {
         order.setStatus(status);
         order.setPaymentType(paymentType);
         order.setUser(buyer);
+        SellerProfile seller = new SellerProfile();
+        seller.setId(11L);
+        seller.setShopName(SellerProfile.OFFICIAL_SHOP_NAME);
+        order.setSeller(seller);
+        order.setTotalAmount(BigDecimal.ZERO);
+        order.setFinalAmount(BigDecimal.ZERO);
         return order;
     }
 

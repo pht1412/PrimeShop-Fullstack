@@ -75,6 +75,9 @@ public class Product {
     @Column(name = "stock")
     private Integer stock;
 
+    @Column(name = "unit_cost", precision = 19, scale = 2)
+    private BigDecimal unitCost;
+
     @Column(name = "sold", nullable = false)
     private Integer sold = 0;
 

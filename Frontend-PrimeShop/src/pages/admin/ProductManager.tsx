@@ -44,15 +44,17 @@ const ProductManager: React.FC = () => {
   const [newProduct, setNewProduct] = useState ({
     name: "",
     price: "",
+    unitCost: "",
     discountPercent: "",
     imageUrl: "",
-    images: [""],
+    images: [],
     description: "",
     categoryId: "",
     brand: "",
     stock: "",
     specs: [{name: "", value: ""}],
   });
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
   const search = searchParams.get("search") || "";
   const category = searchParams.get("category") || "all";
   const brand = searchParams.get("brand") || "all";
@@ -79,8 +81,13 @@ const ProductManager: React.FC = () => {
       await api.post("/admin/product/add", {
         name: newProduct.name.trim(),
         price: Number(newProduct.price),
+        unitCost: Number(newProduct.unitCost),
         discountPercent: newProduct.discountPercent ? Number(newProduct.discountPercent) : null,
-        imageUrl: newProduct.imageUrl.trim() || null,
+        imageUrl: newProduct.imageUrl.trim() || newProduct.images[0] || null,
+        images: Array.from(new Set([
+          ...(newProduct.imageUrl.trim() ? [newProduct.imageUrl.trim()] : []),
+          ...newProduct.images,
+        ])),
         description: newProduct.description.trim(),
         categoryId: Number(newProduct.categoryId),
         brand: newProduct.brand.trim(),
@@ -99,9 +106,10 @@ const ProductManager: React.FC = () => {
       setNewProduct({
         name: "",
         price: "",
+        unitCost: "",
         discountPercent: "",
         imageUrl: "",
-        images: [""],
+        images: [],
         description: "",
         categoryId: "",
         brand: "",
@@ -216,6 +224,61 @@ const ProductManager: React.FC = () => {
     }));
   };
 
+  const handleProductImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    setIsUploadingImages(true);
+    try {
+      const uploadedUrls = await Promise.all(files.map(async (file) => {
+        const data = new FormData();
+        data.append("file", file);
+        data.append("upload_preset", "primeshop_preset");
+        data.append("folder", "prime/ecommerce");
+
+        const response = await fetch("https://api.cloudinary.com/v1_1/dapsvdkmt/image/upload", {
+          method: "POST",
+          body: data,
+        });
+        const result = await response.json();
+        if (!response.ok || !result.secure_url) {
+          throw new Error(result.error?.message || "Không thể tải ảnh lên.");
+        }
+        return result.secure_url as string;
+      }));
+
+      setNewProduct((prev) => {
+        const images = [...prev.images, ...uploadedUrls];
+        return {
+          ...prev,
+          images,
+          imageUrl: prev.imageUrl.trim() || images[0] || "",
+        };
+      });
+    } catch (error) {
+      console.error("Lỗi tải ảnh sản phẩm:", error);
+      await Swal.fire({
+        title: "Không thể tải ảnh",
+        text: error instanceof Error ? error.message : "Vui lòng thử lại.",
+        icon: "error",
+      });
+    } finally {
+      setIsUploadingImages(false);
+      event.target.value = "";
+    }
+  };
+
+  const handleRemoveUploadedImage = (imageUrl: string) => {
+    setNewProduct((prev) => {
+      const images = prev.images.filter((image) => image !== imageUrl);
+      return {
+        ...prev,
+        images,
+        imageUrl: prev.imageUrl === imageUrl ? (images[0] || "") : prev.imageUrl,
+      };
+    });
+  };
+
   const addImageRow = () => {
     setNewProduct(prev => ({
       ...prev,
@@ -283,6 +346,7 @@ const ProductManager: React.FC = () => {
       <div class="form-group" style="width: 500px, align-items: flex-start;">
       <p><strong>Tên sản phẩm:</strong><input id="name" class="swal2-input" placeholder="Tên sản phẩm" value="${product.name}"></p>
       <p><strong>Giá:</strong><input id="price" class="swal2-input" type="number" placeholder="Giá" value="${product.price}"></p>
+      <p><strong>Giá vốn bình quân/đơn vị:</strong><input id="unitCost" class="swal2-input" type="number" min="0.01" step="0.01" placeholder="Giá vốn" value="${product.unitCost ?? ''}"></p>
       <p><strong>Giảm giá:</strong><input id="discountPercent" class="swal2-input" type="number" placeholder="Giảm giá" value="${product.discountPercent}"></p>
       <p><strong>Thương hiệu:</strong><input id="brand" class="swal2-input" placeholder="Thương hiệu" value="${product.brand}"></p>
       <p><strong>Hàng tồn kho:</strong><input id="stock" class="swal2-input" type="number" placeholder="Hàng tồn kho" value="${product.stock}"></p>
@@ -330,54 +394,52 @@ const ProductManager: React.FC = () => {
         });
       },
       preConfirm: async () => {
-        await fetchImages(product.slug);
         const name = document.getElementById('name')?.value;
         const price = document.getElementById('price')?.value;
+        const unitCost = document.getElementById('unitCost')?.value;
         const discountPercent = document.getElementById('discountPercent')?.value;
         const brand = document.getElementById('brand')?.value;
         const description = document.getElementById('description')?.value;
         const stock = document.getElementById('stock')?.value;
         const imageUrl = document.getElementById('imageUrl')?.value;
-        const images = document.getElementById('images')?.value;
-        const imagesArray = images.split(',');
+        const stockValue = Number(stock);
+        const unitCostValue = Number(unitCost);
         const deleteImage = document.getElementById('deleteImage')?.value;
+        if (!Number.isInteger(stockValue) || stockValue < 0) {
+          Swal.showValidationMessage("Hàng tồn kho phải là số nguyên không âm.");
+          return false;
+        }
+        if (!Number.isFinite(unitCostValue) || unitCostValue <= 0) {
+          Swal.showValidationMessage("Giá vốn phải lớn hơn 0.");
+          return false;
+        }
         const specs: ProductSpec[] = Array.from(document.querySelectorAll('#specs tbody tr'))
           .map(row => ({
             name: (row.querySelector('input[name="specName"]') as HTMLInputElement)?.value,
             value: (row.querySelector('input[name="specValue"]') as HTMLInputElement)?.value
           }))
           .filter(spec => spec.name && spec.value);
-        console.log("specs", specs);
-
-        
 
         try {
           const response = await api.patch(`/admin/product/update?id=${product.id}`, {
-            name, price, discountPercent, brand, description, stock, imageUrl, images, specs
+            name, price, unitCost: unitCostValue, discountPercent, brand, description, stock: stockValue, imageUrl, specs
           });
-          console.log("response", response);
-
-          const newSlug = response.data.slug;
-          try {
-            const response2 = await handleAddDetailImage(newSlug, imagesArray);
-          } catch (error) {
-            console.error("Lỗi khi thêm ảnh chi tiết:", error);
-          }
 
           if (deleteImage) {
-            try {
-              const response3 = await handleDeleteDetailImage(newSlug, deleteImage);
-          } catch (error) {
-              console.error("Lỗi khi xóa ảnh chi tiết:", error);
-            }
+            await handleDeleteDetailImage(response.data.slug, deleteImage);
           }
 
           return {
-            name, price, discountPercent, brand, description, stock, imageUrl, images: imagesArray
+            name, price, unitCost: unitCostValue, discountPercent, brand, description, stock: stockValue, imageUrl
           };
         } catch (error) {
-          console.log(name, price, discountPercent, brand, description, stock, imageUrl, images);
           console.error("Lỗi khi cập nhật sản phẩm:", error);
+          const message = error.response?.data?.message
+            || error.response?.data?.error
+            || error.message
+            || "Không thể cập nhật sản phẩm.";
+          Swal.showValidationMessage(message);
+          return false;
         }
       },
       allowOutsideClick: () => !Swal.isLoading()
@@ -593,6 +655,19 @@ const ProductManager: React.FC = () => {
               />
             </div>
             <div className="form-group">
+              <label>Giá vốn bình quân/đơn vị</label>
+              <input
+                type="number"
+                name="unitCost"
+                value={newProduct.unitCost}
+                onChange={handleChange}
+                required
+                min="0.01"
+                step="0.01"
+              />
+              <p>Giá vốn sẽ được tự tính bình quân gia quyền khi nhập thêm hàng.</p>
+            </div>
+            <div className="form-group">
               <label>Giảm giá (%)</label>
               <input
                 type="number"
@@ -616,9 +691,35 @@ const ProductManager: React.FC = () => {
               />
             </div>
             <div className="form-group">
-              <label>Ảnh đại diện (URL)</label>
+              <label>Ảnh sản phẩm</label>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleProductImageUpload}
+                disabled={isUploadingImages}
+              />
+              <p>{isUploadingImages ? "Đang tải ảnh lên..." : "Chọn một hoặc nhiều ảnh từ thiết bị."}</p>
+              {newProduct.images.length > 0 && (
+                <div className="image-list">
+                  {newProduct.images.map((image, index) => (
+                    <div key={`${image}-${index}`}>
+                      <img src={image} alt={`Ảnh sản phẩm ${index + 1}`} />
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => handleRemoveUploadedImage(image)}
+                      >
+                        Xóa
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <label htmlFor="product-image-url">Hoặc nhập URL ảnh (không bắt buộc)</label>
               <input
                 type="url"
+                id="product-image-url"
                 name="imageUrl"
                 value={newProduct.imageUrl}
                 onChange={handleChange}
@@ -704,7 +805,7 @@ const ProductManager: React.FC = () => {
             </div>
             
             <div className="flex justify-start">
-              <button type="submit" className="btn btn-primary" disabled={isAddingProduct}>
+              <button type="submit" className="btn btn-primary" disabled={isAddingProduct || isUploadingImages}>
                 {isAddingProduct ? "Đang thêm..." : "Thêm sản phẩm B2C"}
               </button>
             </div>
@@ -797,6 +898,7 @@ const ProductManager: React.FC = () => {
                 <th>Tên sản phẩm</th>
                 <th>Hình ảnh</th>
                 <th>Giá</th>
+                <th>Giá vốn bình quân</th>
                 <th>Danh mục</th>
                 <th>Hàng tồn kho</th>
                 <th>Đã bán</th>
@@ -890,7 +992,9 @@ const ProductManager: React.FC = () => {
                       <td>{product.name}</td>
                       <td>
                         <div className="image-list">
-                          {(product.images || []).slice(0, 3).map((url: string, index: number) => (
+                          {Array.from(new Set([product.imageUrl, ...(product.images || [])].filter(Boolean)))
+                            .slice(0, 3)
+                            .map((url: string, index: number) => (
                             <img
                               key={index}
                               src={url}
@@ -898,14 +1002,28 @@ const ProductManager: React.FC = () => {
                               onError={(e) => (e.currentTarget.src = 'https://via.placeholder.com/50')}
                             />
                           ))}
-                          {(product.images || []).length === 0 && <span>Không có ảnh</span>}
+                          {!product.imageUrl && !(product.images || []).length && <span>Không có ảnh</span>}
                         </div>
                       </td>
                       <td>{product.price.toLocaleString()} VNĐ</td>
+                      <td>{product.unitCost ? `${Number(product.unitCost).toLocaleString('vi-VN')} VNĐ` : <strong>Chưa cấu hình</strong>}</td>
                       <td>{product.category}</td>
                       <td>{product.stock}</td>
                       <td>{product.sold}</td>
-                      <td>{(product.specs || []).map((spec) => `${spec.name}: ${spec.value}`).join(', ') || 'Không có'}</td>
+                      <td>
+                        {(product.specs || []).filter((spec) => spec.name && spec.value).length === 0 ? (
+                          "Không có"
+                        ) : (
+                          <>
+                            {(product.specs || []).filter((spec) => spec.name && spec.value).slice(0, 3).map((spec, index) => (
+                              <div key={`${spec.name}-${index}`}>{spec.name} - {spec.value}</div>
+                            ))}
+                            {(product.specs || []).filter((spec) => spec.name && spec.value).length > 3 && (
+                              <span>+{(product.specs || []).filter((spec) => spec.name && spec.value).length - 3} thông số</span>
+                            )}
+                          </>
+                        )}
+                      </td>
                       <td>
                         <button onClick={() => handleEditProduct(product)} className="btn btn-link">
                         {/* {Swal.fire({

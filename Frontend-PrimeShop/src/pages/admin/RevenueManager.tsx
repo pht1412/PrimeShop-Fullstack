@@ -1,165 +1,186 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, Card, CardContent, FormControl, InputLabel, MenuItem, Select, Stack, Typography } from '@mui/material';
 import '../../assets/css/admin.css';
 import api from '../../api/api';
-import { Revenue } from '../../types/revenue';
-import Swal from 'sweetalert2';
+import { Revenue, RevenueOrder } from '../../types/revenue';
 
-const CategoryManager: React.FC = () => {
+const currency = new Intl.NumberFormat('vi-VN', {
+  style: 'currency',
+  currency: 'VND',
+  maximumFractionDigits: 0,
+});
+
+const monthLabels = [
+  'Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6',
+  'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12',
+];
+
+const RevenueManager: React.FC = () => {
   const [revenues, setRevenues] = useState<Revenue[]>([]);
-  const [newRevenue, setNewRevenue] = useState<string>('');
-  const [editingRevenue, setEditingRevenue] = useState<Revenue | null>(null);
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [revenueOrders, setRevenueOrders] = useState<RevenueOrder[]>([]);
+  const [selectedYear, setSelectedYear] = useState(String(new Date().getFullYear()));
+  const [selectedMonth, setSelectedMonth] = useState('all');
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [ordersError, setOrdersError] = useState('');
 
   useEffect(() => {
     const fetchRevenues = async () => {
-      const response = await api.get('/revenue/all');
-      setRevenues(response.data);
+      setError('');
+      try {
+        const response = await api.get<Revenue[]>('/revenue/all');
+        setRevenues(response.data);
+      } catch (fetchError) {
+        console.error('Lỗi khi tải doanh thu:', fetchError);
+        setError('Không thể tải dữ liệu doanh thu. Vui lòng thử tải lại trang.');
+      }
     };
+
     fetchRevenues();
-    console.log(revenues);
   }, []);
 
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const response = await api.post('/admin/revenue/add', { name: newRevenue , specs: []});
-      Swal.fire({
-        title: 'Thêm danh mục thành công',
-        icon: 'success',
-        confirmButtonText: 'OK',
-      }).then(() => {
-        window.location.reload();
-      });
-    } catch (error) {
-      console.error("Lỗi khi thêm doanh thu:", error);
-    }
-  };
-
-  const handleEditCategory = async (currentSlug: string, newName: string) => {
-    Swal.fire({
-      title: 'Sửa danh mục',
-      width: '1200px',
-      showCancelButton: true,
-      confirmButtonText: 'Cập nhật',
-      showLoaderOnConfirm: true,
-      html: `
-      <div class="form-group" style="width: 500px, align-items: flex-start;">
-      <p><strong>Tên danh mục:</strong><input id="name" class="swal2-input" placeholder="Tên danh mục" value="${newName}"></p>
-      </div>
-      `,
-      preConfirm: () => {
-        const name = document.getElementById('name')?.value;
-        try {
-          api.post(`/admin/category/update`, { slug: currentSlug, name: name });
-          Swal.fire({
-            title: 'Cập nhật danh mục thành công',
-            icon: 'success',
-            confirmButtonText: 'OK',
-          }).then(() => {
-            window.location.reload();
-          });
-        } catch (error) {
-          console.error("Lỗi khi cập nhật danh mục:", error);
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRevenueOrders = async () => {
+      setOrdersLoading(true);
+      setOrdersError('');
+      try {
+        const response = await api.get<RevenueOrder[]>('/admin/revenue/orders', {
+          params: {
+            year: selectedYear,
+            month: selectedMonth === 'all' ? undefined : Number(selectedMonth),
+          },
+        });
+        if (!cancelled) {
+          setRevenueOrders(response.data);
+        }
+      } catch (fetchError) {
+        console.error('Lỗi khi tải chi tiết đơn hàng doanh thu:', fetchError);
+        if (!cancelled) {
+          setOrdersError('Không thể tải danh sách đơn hàng giao thành công. Vui lòng thử tải lại trang.');
+        }
+      } finally {
+        if (!cancelled) {
+          setOrdersLoading(false);
         }
       }
-    });
-  };
+    };
 
-  const handleUpdateCategory = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (editingRevenue) {
-      setRevenues(revenues.map((rev) => (rev.id === editingRevenue.id ? editingRevenue : rev)));
-      setEditingRevenue(null);
-    }
-  };
+    fetchRevenueOrders();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedYear, selectedMonth]);
 
-  const handleDeleteCategory = (id: number) => {
-    setRevenues(revenues.filter((rev) => rev.id !== id));
-  };
+  const years = useMemo(() => {
+    const availableYears = revenues.map((revenue) => revenue.period.slice(0, 4));
+    return Array.from(new Set([String(new Date().getFullYear()), ...availableYears])).sort((a, b) => b.localeCompare(a));
+  }, [revenues]);
+
+  const filteredRevenues = useMemo(
+    () => revenues.filter((revenue) =>
+      revenue.period.startsWith(`${selectedYear}-`)
+      && (selectedMonth === 'all' || revenue.period.slice(5, 7) === selectedMonth)
+    ),
+    [revenues, selectedYear, selectedMonth]
+  );
+
+  const totals = useMemo(() => filteredRevenues.reduce((result, revenue) => ({
+    revenue: result.revenue + Number(revenue.totalRevenue || 0),
+    profit: result.profit + Number(revenue.totalProfit || 0),
+    orders: result.orders + Number(revenue.orderCount || 0),
+  }), { revenue: 0, profit: 0, orders: 0 }), [filteredRevenues]);
+
+  const formatCurrency = (amount: number) => currency.format(Number(amount || 0));
 
   return (
     <div className="admin-form">
-      <h1>Quản lý danh mục</h1>
-      <button
-        onClick={() => setShowAddForm(!showAddForm)}
-        className={`btn ${showAddForm ? 'btn-secondary' : 'btn-success'}`}
-      >
-        {showAddForm ? 'Hủy thêm' : 'Thêm danh mục'}
-      </button>
+      <h1>Thống kê doanh thu</h1>
+      <p className="admin-desc">
+        Theo dõi chi tiết từng đơn PrimeShop Official giao thành công. Các đơn cũ chưa có snapshot giá vốn sẽ hiển thị giá vốn và lợi nhuận là —.
+      </p>
 
-      {/* Form thêm/chỉnh sửa danh mục */}
-      {showAddForm && (
-        <div className="admin-form">
-          <form onSubmit={handleAddCategory}>
-            <div className="form-group">
-              <label>Tên danh mục:</label>
-              <input
-                type="text"
-                value={newRevenue}
-                onChange={(e) =>
-                  setNewRevenue(e.target.value)
-                }
-              required
-            />
-          </div>
-          <div className="flex justify-start">
-            <button type="submit" className="btn btn-primary">
-              {editingRevenue ? 'Cập nhật' : 'Thêm danh mục'}
-            </button>
-          </div>
-          {editingRevenue && (
-            <button
-              type="button"
-              className="admin-btn admin-btn-secondary"
-              onClick={() => setEditingRevenue(null)}
-            >
-              Hủy
-            </button>
-          )}
-        </form>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ my: 3 }}>
+        <FormControl sx={{ minWidth: 150 }}>
+          <InputLabel id="revenue-year-label">Năm</InputLabel>
+          <Select
+            labelId="revenue-year-label"
+            value={selectedYear}
+            label="Năm"
+            onChange={(event) => setSelectedYear(event.target.value)}
+          >
+            {years.map((year) => <MenuItem key={year} value={year}>{year}</MenuItem>)}
+          </Select>
+        </FormControl>
+        <FormControl sx={{ minWidth: 170 }}>
+          <InputLabel id="revenue-month-label">Thời gian</InputLabel>
+          <Select
+            labelId="revenue-month-label"
+            value={selectedMonth}
+            label="Thời gian"
+            onChange={(event) => setSelectedMonth(event.target.value)}
+          >
+            <MenuItem value="all">Cả năm</MenuItem>
+            {monthLabels.map((label, index) => (
+              <MenuItem key={label} value={String(index + 1).padStart(2, '0')}>{label}</MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      </Stack>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <div className="admin-grid">
+        <Card><CardContent>
+          <Typography color="text.secondary">Tổng doanh thu</Typography>
+          <Typography variant="h5" fontWeight={700}>{formatCurrency(totals.revenue)}</Typography>
+        </CardContent></Card>
+        <Card><CardContent>
+          <Typography color="text.secondary">Lợi nhuận</Typography>
+          <Typography variant="h5" fontWeight={700}>{formatCurrency(totals.profit)}</Typography>
+        </CardContent></Card>
+        <Card><CardContent>
+          <Typography color="text.secondary">Đơn hàng giao thành công</Typography>
+          <Typography variant="h5" fontWeight={700}>{totals.orders.toLocaleString('vi-VN')}</Typography>
+        </CardContent></Card>
       </div>
-      )}
 
-      {/* Danh sách danh mục */}
-      <div className="table-container">
-        {revenues.length > 0 ? (
+      <div className="table-container" style={{ marginTop: 24 }}>
+        {ordersError ? (
+          <Alert severity="error">{ordersError}</Alert>
+        ) : ordersLoading ? (
+          <p>Đang tải danh sách đơn hàng...</p>
+        ) : revenueOrders.length === 0 ? (
+          <p>Chưa có đơn hàng giao thành công cho khoảng thời gian này.</p>
+        ) : (
           <table>
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Năm-Tháng</th>
-                <th>Số đơn hàng bán ra</th>
+                <th>Mã đơn</th>
+                <th>Ngày giao thành công</th>
+                <th>Sản phẩm</th>
                 <th>Doanh thu</th>
+                <th>Giá vốn</th>
                 <th>Lợi nhuận</th>
-                <th>Hành động</th>
               </tr>
             </thead>
             <tbody>
-              {revenues.map((revenue) => (
-                <tr key={revenue.id}>
-                  <td>{revenue.id}</td>
-                  <td>{revenue.period}</td>
-                  <td>{revenue.orderCount}</td>
-                  <td>{revenue.totalRevenue.toLocaleString('vi-VN')}</td>
-                  <td>{revenue.totalProfit.toLocaleString('vi-VN')}</td>
-                  <td>
-                    <button
-                      className="btn btn-primary btn-small"
-                      onClick={() => handleEditRevenue(revenue.id, revenue.name)}
-                    >
-                      Xem chi tiết
-                    </button>
-                  </td>
+              {revenueOrders.map((order) => (
+                <tr key={order.orderId}>
+                  <td>#{order.orderId}</td>
+                  <td>{order.deliveredAt ? new Date(order.deliveredAt).toLocaleString('vi-VN') : '—'}</td>
+                  <td>{order.items.map((item) => `${item.productName} × ${item.quantity}`).join(', ') || '—'}</td>
+                  <td>{formatCurrency(order.revenue)}</td>
+                  <td>{order.costOfGoods == null ? '—' : formatCurrency(order.costOfGoods)}</td>
+                  <td>{order.profit == null ? '—' : formatCurrency(order.profit)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        ) : (
-          <p>Chưa có doanh thu nào.</p>
         )}
       </div>
     </div>
   );
 };
 
-export default CategoryManager;
+export default RevenueManager;

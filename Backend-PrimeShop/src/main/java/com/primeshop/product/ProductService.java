@@ -3,6 +3,7 @@ package com.primeshop.product;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -40,6 +41,7 @@ public class ProductService {
     private SecurityUtils securityUtils;
 
 
+    @Transactional
     public ProductResponse addProduct(ProductRequest request, Long sellerId) {
         return saveProduct(request, sellerId, ProductStatus.PENDING);
     }
@@ -54,11 +56,26 @@ public class ProductService {
             Long sellerId,
             ProductStatus status
     ) {
+        if (status == ProductStatus.APPROVED
+                && (request.getUnitCost() == null || request.getUnitCost().signum() <= 0)) {
+            throw new IllegalArgumentException("Vui lòng nhập giá vốn lớn hơn 0 cho sản phẩm PrimeShop Official.");
+        }
         Category category = categoryRepo.findById(request.getCategoryId())
             .orElseThrow(() -> new RuntimeException("Không tìm thấy danh mục!"));
         SellerProfile seller = sellerRepo.findById(sellerId)
             .orElseThrow(() -> new RuntimeException("Không tìm thấy người bán!"));
         Product product = new Product(request, category);
+        if (status == ProductStatus.APPROVED) {
+            product.setUnitCost(request.getUnitCost());
+        }
+        List<String> imageUrls = request.getImages() == null ? List.of() : request.getImages().stream()
+            .filter(url -> url != null && !url.isBlank())
+            .map(String::trim)
+            .distinct()
+            .collect(Collectors.toList());
+        if ((product.getImageUrl() == null || product.getImageUrl().isBlank()) && !imageUrls.isEmpty()) {
+            product.setImageUrl(imageUrls.get(0));
+        }
         product.setSeller(seller);
         product.setStatus(status);
         String baseSlug = SlugUtils.toSlug(product.getName());
@@ -78,6 +95,18 @@ public class ProductService {
         if (!specs.isEmpty()) {
             productSpecRepo.saveAll(specs);
         }
+        List<ProductImage> images = imageUrls.stream()
+            .map(url -> {
+                ProductImage image = new ProductImage();
+                image.setUrl(url);
+                image.setProduct(product);
+                return image;
+            })
+            .collect(Collectors.toList());
+        if (!images.isEmpty()) {
+            productImageRepo.saveAll(images);
+            product.getImages().addAll(images);
+        }
 
         Product finalProduct = productRepo.findById(saved.getId())
             .orElseThrow(() -> new RuntimeException("Không tìm thấy sản phẩm!"));
@@ -86,6 +115,7 @@ public class ProductService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
     public ProductResponse updateProduct(Long id, ProductRequest request) {
         User user = securityUtils.getCurrentUser();
         SellerProfile seller = sellerRepo.findByUserId(user.getId())
@@ -95,20 +125,28 @@ public class ProductService {
         if (!product.getSeller().getId().equals(seller.getId())) {
             throw new RuntimeException("Bạn không có quyền cập nhật sản phẩm này!");
         }
-        if (request.getName() != null) {
-            product.setName(request.getName());
-            String baseSlug = SlugUtils.toSlug(request.getName());
-            String slug = baseSlug;
-            int counter = 1;
-            while (productRepo.existsBySlug(slug)) {
-                slug = baseSlug + "-" + counter;
-                counter++;
-            }
-            product.setSlug(slug);
-        }
+        return applyProductUpdate(product, request, true);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
+    public ProductResponse updateAdminProduct(Long id, ProductRequest request) {
+        Product product = productRepo.findById(id)
+            .orElseThrow(() -> new RuntimeException("Không tìm thấy sản phẩm!"));
+        return applyProductUpdate(product, request, false);
+    }
+
+    private ProductResponse applyProductUpdate(Product product, ProductRequest request, boolean submitForReview) {
+        if (request.getName() != null) product.setName(request.getName());
 
         if (request.getBrand() != null) product.setBrand(request.getBrand());
         if (request.getImageUrl() != null) product.setImageUrl(request.getImageUrl());
+        if (!submitForReview && request.getUnitCost() != null) {
+            if (request.getUnitCost().signum() <= 0) {
+                throw new IllegalArgumentException("Giá vốn phải lớn hơn 0.");
+            }
+            product.setUnitCost(request.getUnitCost());
+        }
         if (request.getPrice() != null) {
             product.setPrice(request.getPrice());
             if (product.getDiscountPercent() != null) {
@@ -150,7 +188,11 @@ public class ProductService {
             productSpecRepo.saveAll(specs);
         }
 
-        product.setStatus(ProductStatus.PENDING);
+        if (submitForReview) {
+            product.setStatus(ProductStatus.PENDING);
+        } else if (isOfficialProduct(product) && product.getStatus() == ProductStatus.PENDING) {
+            product.setStatus(ProductStatus.APPROVED);
+        }
         productRepo.save(product);
         return new ProductResponse(product);
     }
@@ -198,6 +240,12 @@ public class ProductService {
         Specification<Product> spec = ProductSpecification.filter(request);
         Page<Product> products = productRepo.findAll(spec, pageable);
         return products.map(ProductCardResponse::new);
+    }
+
+    @Transactional
+    public Page<ProductAdminResponse> searchAdminProducts(ProductFilterRequest request, Pageable pageable) {
+        Specification<Product> spec = ProductSpecification.filter(request);
+        return productRepo.findAll(spec, pageable).map(ProductAdminResponse::new);
     }
 
     public ProductResponse getProductBySlug(String slug) {

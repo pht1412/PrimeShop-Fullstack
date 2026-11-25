@@ -2,6 +2,8 @@ package com.primeshop.order;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.stream.Collectors;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -89,7 +92,9 @@ public class OrderService {
         BigDecimal totalAmount = BigDecimal.ZERO;
 
         for (CartItem cartItem : cartItems) {
-            Product product = cartItem.getProduct();
+            Product product = productRepo.findByIdForUpdate(cartItem.getProduct().getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm."));
+            cartItem.setProduct(product);
             SellerProfile seller = product.getSeller();
 
             if (!Boolean.TRUE.equals(product.getActive()) || product.getStatus() != Product.ProductStatus.APPROVED) {
@@ -113,11 +118,19 @@ public class OrderService {
                     "Sản phẩm '" + product.getName() + "' không đủ số lượng tồn kho."
                 );
             }
+            if (SellerProfile.OFFICIAL_SHOP_NAME.equals(seller.getShopName())
+                    && (product.getUnitCost() == null || product.getUnitCost().signum() <= 0)) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Sản phẩm '" + product.getName() + "' chưa được khai báo giá vốn nên chưa thể đặt hàng."
+                );
+            }
 
             OrderItem orderItem = new OrderItem();
             orderItem.setProduct(product);
             orderItem.setQuantity(cartItem.getQuantity());
             orderItem.setUnitPrice(cartItem.getPrice());
+            orderItem.setUnitCost(product.getUnitCost());
             orderItem.setTotalPrice(cartItem.getTotalPrice());
             orderItem.setProductName(product.getName());
             orderItem.setProductImageUrl(product.getImageUrl());
@@ -241,7 +254,7 @@ public class OrderService {
 
         User user = userRepo.findByUsername(authentication.getName())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Không tìm thấy người dùng."));
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng."));
         if (!order.getUser().getId().equals(user.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền xác nhận đơn hàng này.");
@@ -270,16 +283,19 @@ public class OrderService {
     }
 
     @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
     public OrderResponse updateOrderStatus(Long orderId, OrderStatus status) {
         return updateOrderStatus(orderId, status, null, null);
     }
 
     @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
     public OrderResponse updateOrderStatus(Long orderId, OrderStatus status, String location, String note) {
         return updateOrderStatus(orderId, status, location, note, false);
     }
 
     @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
     public OrderResponse updateDeliveryOrderStatus(
             Long orderId, OrderStatus status, String location, String note, boolean paymentCollected) {
         return updateOrderStatus(orderId, status, location, note, true, paymentCollected);
@@ -307,7 +323,7 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vị trí không được vượt quá 255 ký tự.");
         }
 
-        Order order = orderRepo.findById(orderId)
+        Order order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng."));
         OrderStatus currentStatus = order.getStatus();
 
@@ -378,14 +394,19 @@ public class OrderService {
         if (status == OrderStatus.DELIVERED && order.getEffectivePaymentType() == Order.PaymentType.CASH) {
             order.setPaymentStatus(PaymentStatus.PAID);
         }
+        if (status == OrderStatus.DELIVERED) {
+            if (isOfficialOrder(order)) {
+                ensureOrderHasCostSnapshot(order);
+            }
+            recordProductsSold(order);
+        }
         Order savedOrder = orderRepo.save(order);
         recordTracking(savedOrder, status, location, note);
         
-        // Tự động tính toán lợi nhuận khi đơn hàng đạt trạng thái DELIVERED
-        if (status == OrderStatus.DELIVERED && order.getCreatedAt() != null) {
-            BigDecimal orderRevenue = order.getTotalAmount();
+        if (status == OrderStatus.DELIVERED && isOfficialOrder(order)) {
+            BigDecimal orderRevenue = getRecognizedOrderRevenue(order);
             BigDecimal orderProfit = calculateOrderProfit(order);
-            String period = order.getCreatedAt().format(DateTimeFormatter.ofPattern("yyyy-MM"));
+            String period = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM"));
             revenueService.updateRevenueFromOrder(orderRevenue, orderProfit, period);
         }
         
@@ -464,23 +485,110 @@ public class OrderService {
     public Long countByUser(Long userId) {
         return orderRepo.countByUser(userId);
     }
+
+    @Transactional
+    public List<RevenueOrderResponse> getOfficialRevenueOrders(int year, Integer month) {
+        LocalDate startDate;
+        try {
+            startDate = LocalDate.of(year, month == null ? 1 : month, 1);
+        } catch (DateTimeException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Năm hoặc tháng không hợp lệ.");
+        }
+        LocalDateTime start = startDate.atStartOfDay();
+        LocalDateTime end = month == null ? start.plusYears(1) : start.plusMonths(1);
+        List<Order> orders = orderRepo.findRevenueOrders(
+            SellerProfile.OFFICIAL_SHOP_NAME,
+            List.of(OrderStatus.DELIVERED, OrderStatus.COMPLETED),
+            OrderStatus.DELIVERED,
+            start,
+            end
+        );
+        if (orders.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> orderIds = orders.stream().map(Order::getId).toList();
+        Map<Long, LocalDateTime> deliveredAtByOrder = new LinkedHashMap<>();
+        trackingRepo.findByOrderIdInAndStatusAndTimestampGreaterThanEqualAndTimestampLessThanOrderByTimestampDesc(
+            orderIds,
+            OrderStatus.DELIVERED,
+            start,
+            end
+        ).forEach(tracking -> deliveredAtByOrder.putIfAbsent(
+            tracking.getOrder().getId(),
+            tracking.getTimestamp()
+        ));
+
+        return orders.stream()
+            .map(order -> new RevenueOrderResponse(order, deliveredAtByOrder.get(order.getId())))
+            .toList();
+    }
     
     private BigDecimal calculateOrderProfit(Order order) {
-        BigDecimal totalRevenue = order.getTotalAmount();
+        BigDecimal totalRevenue = getRecognizedOrderRevenue(order);
         BigDecimal totalCost = BigDecimal.ZERO;
         
         for (OrderItem orderItem : order.getOrderItems()) {
-            Product product = orderItem.getProduct();
-            BigDecimal unitCost = product.getPrice() != null ? product.getPrice() : BigDecimal.ZERO;
-            BigDecimal estimatedUnitCost = unitCost.multiply(BigDecimal.valueOf(0.7));
-            BigDecimal itemCost = estimatedUnitCost.multiply(BigDecimal.valueOf(orderItem.getQuantity()));
+            BigDecimal unitCost = getOrderItemCost(orderItem);
+            BigDecimal itemCost = unitCost.multiply(BigDecimal.valueOf(orderItem.getQuantity()));
             totalCost = totalCost.add(itemCost);
         }
         
         return totalRevenue.subtract(totalCost);
     }
 
+    private BigDecimal getOrderItemCost(OrderItem orderItem) {
+        if (orderItem.getUnitCost() != null) {
+            return orderItem.getUnitCost();
+        }
+        Product product = orderItem.getProduct();
+        if (product != null && product.getUnitCost() != null && product.getUnitCost().signum() > 0) {
+            return product.getUnitCost();
+        }
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST,
+            "Không thể hoàn tất đơn hàng PrimeShop Official vì thiếu giá vốn."
+        );
+    }
+
+    private void ensureOrderHasCostSnapshot(Order order) {
+        for (OrderItem orderItem : order.getOrderItems()) {
+            BigDecimal unitCost = getOrderItemCost(orderItem);
+            if (orderItem.getUnitCost() == null) {
+                orderItem.setUnitCost(unitCost);
+            }
+        }
+    }
+
+    private boolean isOfficialOrder(Order order) {
+        return order.getSeller() != null
+            && SellerProfile.OFFICIAL_SHOP_NAME.equals(order.getSeller().getShopName());
+    }
+
+    private BigDecimal getRecognizedOrderRevenue(Order order) {
+        BigDecimal revenue = order.getFinalAmount() != null
+            ? order.getFinalAmount()
+            : order.getTotalAmount();
+        if (revenue == null) {
+            throw new IllegalStateException("Không thể ghi nhận doanh thu: đơn hàng chưa có số tiền.");
+        }
+        return revenue;
+    }
+
+    private void recordProductsSold(Order order) {
+        for (OrderItem orderItem : order.getOrderItems()) {
+            Product product = orderItem.getProduct();
+            if (product == null || orderItem.getQuantity() == null) {
+                continue;
+            }
+            int currentSold = product.getSold() == null ? 0 : product.getSold();
+            product.setSold(currentSold + orderItem.getQuantity());
+            productRepo.save(product);
+        }
+    }
+
     @Transactional
+    @CacheEvict(cacheNames = "product", allEntries = true)
     public boolean updateOrderStatus(Long orderId, String status) {
         if (orderId == null || !orderRepo.existsById(orderId)) {
             return false;

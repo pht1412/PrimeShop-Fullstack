@@ -12,9 +12,11 @@ public class ProductRequest {
     private String name;
     private String brand;
     private BigDecimal price;
+    private BigDecimal unitCost;
     private BigDecimal discountPercent;
     private Double rating;
     private String imageUrl;
+    private List<String> images;
     private Integer stock;
     private Integer sold;
     private Long categoryId;
@@ -22,5 +24,3 @@ public class ProductRequest {
     private String description;
     // private Long businessId;
 }
-
-

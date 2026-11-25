@@ -53,7 +53,10 @@ public class ProductResponse {
         this.specs = product.getSpecs().stream()
             .map(ProductSpecResponse::new)
             .collect(Collectors.toList());
-        this.description = product.getDescription();
+        String description = product.getDescription();
+        this.description = description == null || "undefined".equalsIgnoreCase(description.trim())
+            ? ""
+            : description;
         this.seller = new SellerResponse(product.getSeller());
         this.sellerId = (product.getSeller() != null) ? product.getSeller().getId() : null;
         this.shopName = (product.getSeller() != null) ? product.getSeller().getShopName() : "Unknown Shop";
