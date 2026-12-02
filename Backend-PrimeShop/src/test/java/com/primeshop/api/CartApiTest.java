@@ -4,10 +4,50 @@ import com.primeshop.core.BaseTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class CartApiTest extends BaseTest {
+
+    @Test
+    void cartCountSumsQuantitiesInsteadOfCountingProductRows() throws Exception {
+        String token = getUserToken();
+        long initialCount = Long.parseLong(mockMvc.perform(get("/api/cart/count")
+                .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+
+        mockMvc.perform(post("/api/cart/add")
+                .header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                {
+                  "productSlug":"iphone",
+                  "quantity":2
+                }
+                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/cart/add")
+                .header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                {
+                  "productSlug":"iphone",
+                  "quantity":1
+                }
+                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/cart/count")
+                .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").value(initialCount + 3));
+    }
 
     @Test
     void TC01_addProductToCart() throws Exception {

@@ -27,6 +27,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")                
                 .requestMatchers("/api/order/update-status").hasRole("ADMIN")
                 .requestMatchers("/api/delivery/**").hasAnyRole("ADMIN", "DELIVERY_UNIT")
+                .requestMatchers("/api/minigame/play", "/api/minigame/attempts").authenticated()
                 .anyRequest().permitAll()
             )
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);

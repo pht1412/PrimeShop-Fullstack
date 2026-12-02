@@ -47,6 +47,7 @@ import com.primeshop.seller.SellerRepo;
 import com.primeshop.stock.RevenueService;
 import com.primeshop.user.User;
 import com.primeshop.user.UserRepo;
+import com.primeshop.voucher.Voucher;
 import com.primeshop.voucher.VoucherService;
 
 @ExtendWith(MockitoExtension.class)
@@ -128,6 +129,27 @@ class OrderServiceTest {
         assertEquals(PaymentStatus.PENDING, orders.get(0).getPaymentStatus());
         verify(orderRepo, times(2)).save(any(Order.class));
         verify(cartItemRepo).deleteAll(items);
+    }
+
+    @Test
+    void createOrderClearsCartVouchersAndDiscountAfterSuccessfulCheckout() {
+        List<CartItem> items = List.of(cartItem(product(10L, "Seller A", 2L), 1, "100.00"));
+        Voucher voucher = new Voucher();
+        voucher.setCode("MINIGAME-12345678");
+        cart.setVouchers(List.of(voucher));
+        cart.setDiscount(new BigDecimal("50.00"));
+        cart.setTotalPrice(new BigDecimal("50.00"));
+        when(cartItemRepo.findByCart(cart)).thenReturn(items);
+        when(orderRepo.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(voucherService.processVouchersForOrder(any(), any())).thenReturn(List.of(voucher));
+
+        orderService.createOrder(validRequest());
+
+        assertEquals(List.of(), cart.getVouchers());
+        assertEquals(BigDecimal.ZERO, cart.getDiscount());
+        assertEquals(BigDecimal.ZERO, cart.getTotalPrice());
+        assertEquals(BigDecimal.ZERO, cart.getFinalAmount());
+        verify(cartRepo).save(cart);
     }
 
     @Test

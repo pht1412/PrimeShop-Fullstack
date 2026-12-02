@@ -1,6 +1,6 @@
 # PrimeShop — Báo cáo bàn giao dự án
 
-> **Cập nhật lần cuối:** 25/11/2026, 09:54 (giờ Việt Nam, UTC+07:00)
+> **Cập nhật lần cuối:** 02/12/2026 (giờ Việt Nam, UTC+07:00)
 > **Repository:** `pht1412/PrimeShop-Fullstack`
 > **Thư mục local:** `C:\Users\lhp14\Prime`
 > **Mục tiêu:** Cung cấp ngữ cảnh đủ để AI/thành viên mới hiểu kiến trúc, nghiệp vụ, các quyết định đã thống nhất và trạng thái triển khai trước khi tiếp tục làm việc.
@@ -198,26 +198,36 @@ Kết quả làm tròn 2 chữ số thập phân. Nếu hàng tồn cũ có giá
 - Truy vấn lấy đơn Official trạng thái `DELIVERED`/`COMPLETED` có tracking giao thành công nằm trong khoảng kỳ được chọn; DTO gồm order ID, delivered time, revenue, cost, profit và danh sách sản phẩm.
 - Endpoint báo cáo tổng hiện có: `GET /api/revenue/all`, `GET /api/revenue/period/{period}`, API theo năm và các endpoint calculate. Không xóa các endpoint đó chỉ vì bảng UI đổi cách trình bày.
 
-## 8. Các sửa lỗi đã xử lý trong các phiên gần đây
+## 8. Tóm tắt công việc trong phiên 02/12/2026
 
-### Ảnh, tồn kho, mô tả và thông số sản phẩm
+### Delivery dashboard
 
-- Admin hỗ trợ upload nhiều ảnh lên Cloudinary và gửi danh sách ảnh; backend lưu ảnh chính và danh sách ảnh.
-- Dùng DTO riêng `ProductAdminResponse` để trả ảnh, tồn kho, giá vốn, mô tả và thông số kỹ thuật cho admin mà không mở rộng dữ liệu nhạy cảm ra DTO khách hàng.
-- Bảng sản phẩm có thể hiện một số cặp thông số `name - value` nổi bật thay vì toàn bộ cấu hình dài.
-- Tách logic update admin khỏi update seller; cập nhật admin giữ trạng thái phù hợp và cho phép thay đổi stock.
-- Chuẩn hóa mô tả null/chuỗi `"undefined"` thành rỗng.
-- Khi tên không đổi, giữ slug để tránh làm hỏng URL chi tiết; xóa cache catalog sau cập nhật.
-- Frontend không được báo lưu thành công nếu API update thất bại.
+- Trước phiên, `/delivery-dashboard` và `/delivery-dashboard/orders` cùng render danh sách đơn.
+- Route gốc và `/dashboard` hiện render trang tổng quan riêng với số liệu đơn chờ bàn giao, đang vận chuyển, đã giao và giao thất bại.
+- `/delivery-dashboard/orders` giữ nguyên bảng, các thao tác cập nhật trạng thái và xem tracking. Dữ liệu tổng quan lấy từ API delivery hiện có; không thêm endpoint backend.
 
-### Order / revenue / cost
+### Số lượng giỏ hàng
 
-- `OrderItem` nhận snapshot giá vốn; tạo đơn chặn Official thiếu giá vốn.
-- `ImportTransactionService` cập nhật giá vốn bình quân và không giả định giá vốn tồn cũ.
-- `RevenueManager.tsx` được đổi từ tổng hợp theo kỳ sang danh sách đơn chi tiết; giữ nguyên 3 thẻ tổng quan và bỏ thẻ/chi tiết phiếu xuất kho khỏi giao diện.
-- Revenue API mới dành cho admin lọc theo tracking giao thành công trong năm/tháng.
+- Nguyên nhân badge luôn bằng 0: header dùng state cục bộ không lấy dữ liệu giỏ hàng; endpoint cũ đếm số dòng sản phẩm thay vì cộng quantity.
+- `GET /api/cart/count` nay trả tổng quantity của các dòng giỏ hàng.
+- Header dùng `CartContext`; số lượng được tải sau khi đăng nhập và đồng bộ sau khi thêm/cập nhật/xóa sản phẩm, mở/tải trang giỏ và đặt hàng thành công.
 
-Các thay đổi trong các lượt trước nữa gồm tách B2C/C2C, tạo đơn theo seller, kiểm tra không tự mua, chuẩn hóa trạng thái COD/payment/delivery, tracking và đồng bộ `orderItems` cho chi tiết đơn admin. Xem V1/V2 để biết lịch sử chi tiết; luôn đối chiếu source.
+### Giới hạn minigame và voucher checkout
+
+- Mỗi tài khoản được 2 lượt cho mỗi game. Backend ghi lượt vào bảng `minigame_play_attempts`; lượt submit đáp án hợp lệ bị tính kể cả khi trả lời sai. Request sai định dạng/game không hợp lệ bị từ chối trước khi ghi lượt.
+- Backend khóa bản ghi user khi cấp lượt để hạn chế request đồng thời vượt giới hạn. API play và xem lượt yêu cầu xác thực; userId để tạo voucher lấy từ phiên đăng nhập, không tin userId do client gửi.
+- Frontend hiển thị số lượt còn lại, khóa thao tác khi hết lượt; game câu hỏi khởi tạo đáp án cho cả Quiz và Ai là triệu phú. Các trò chơi có xử lý thua tự động vẫn trừ lượt trên server.
+- Sau khi tạo order thành công, backend xóa danh sách voucher, discount và các tổng tiền đã tính khỏi cart. Lượt sử dụng voucher vẫn được xử lý trong luồng tạo đơn hiện có; dọn cart chỉ diễn ra sau khi đơn đã tạo.
+
+### Supabase và bối cảnh vận hành
+
+- Người dùng nhận thông báo project `primeshop-db` đang paused. Theo [tài liệu Availability của Supabase](https://supabase.com/docs/guides/deployment/going-into-prod#availability), project Free có thể bị pause khi ít hoạt động trong 7 ngày; resume project trong Dashboard. Nâng Pro để tránh pause do inactivity. Thông báo cho biết project có thể resume đến 06/01/2028.
+- Đây là trao đổi hướng dẫn vận hành; trong phiên không truy cập Dashboard, không resume/nâng cấp project, và không thao tác dữ liệu Supabase.
+- Các thay đổi mới cần schema `minigame_play_attempts`; chưa xác nhận bảng được tạo trên database production/Supabase. Chỉ kiểm chứng trên môi trường test.
+
+### Các thay đổi nền từ trước phiên
+
+- Worktree vốn đã có các thay đổi product, stock, giá vốn, order và revenue được tổng hợp ở các báo cáo V1/V2 và phần nghiệp vụ phía trên. Không quy các thay đổi đó thành công việc mới của ngày 02/12; không revert thay đổi chưa commit.
 
 ## 9. Các route và file nguồn quan trọng
 
@@ -225,7 +235,7 @@ Các thay đổi trong các lượt trước nữa gồm tách B2C/C2C, tạo đ
 
 - Khách hàng: `/`, `/all-products`, `/product-detail/:slug`, `/cart`, `/checkout`, `/account`, `/order-tracking`, `/c2c`, `/c2c-product-detail/:id`, `/payment-result`.
 - Admin: `/admin/orders`, `/admin/products`, `/admin/business-manager`, `/admin/c2c-management`, `/admin/revenues` và các trang user/category/news/voucher/wallet.
-- Delivery: `/delivery-dashboard/` và các route con dashboard/orders/history.
+- Delivery: `/delivery-dashboard/` là trang tổng quan; `/delivery-dashboard/orders` giữ danh sách và thao tác vận chuyển; có các route con dashboard/history.
 
 ### Product/stock
 
@@ -257,26 +267,35 @@ Các thay đổi trong các lượt trước nữa gồm tách B2C/C2C, tạo đ
 - `Backend-PrimeShop/src/main/java/com/primeshop/order/OrderStatus.java`, `PaymentStatus.java`, `OrderResponse.java`, `OrderController.java`.
 - `Backend-PrimeShop/src/main/java/com/primeshop/delivery/DeliveryService.java`, `DeliveryController.java`.
 - `Backend-PrimeShop/src/main/java/com/primeshop/product/ProductController.java`, `C2CProductResponse.java`.
-- `Backend-PrimeShop/src/main/java/com/primeshop/cart/CartService.java`.
+- `Backend-PrimeShop/src/main/java/com/primeshop/cart/CartService.java`, `CartItemRepo.java`.
+- `Backend-PrimeShop/src/main/java/com/primeshop/minigame/MinigameController.java`, `MinigamePlayAttempt.java`, `MinigamePlayAttemptService.java`.
+- `Frontend-PrimeShop/src/context/CartContext.tsx`, `Frontend-PrimeShop/src/components/header.tsx`.
+- `Frontend-PrimeShop/src/pages/games/MinigamePage.tsx`.
 - `Backend-PrimeShop/src/main/java/com/primeshop/seller/SellerProfile.java`.
 - `Frontend-PrimeShop/src/pages/checkout/CheckoutPage.tsx`.
 - `Frontend-PrimeShop/src/pages/admin/OrderManager.tsx`, `types/order.ts`.
 - `Frontend-PrimeShop/src/pages/delivery/DeliveryDashboard.tsx`, `UpdateStatusModal.tsx`, `TrackingHistoryModal.tsx`.
 - `Frontend-PrimeShop/src/pages/productC2C/C2CProductPage.tsx`, `C2CProductDetailPage.tsx`.
+- `Frontend-PrimeShop/src/pages/delivery/DeliveryOverview.tsx` — tổng quan delivery mới.
 
-## 10. Kiểm chứng gần nhất (25/11/2026)
+## 10. Kiểm chứng gần nhất (02/12/2026)
 
 ### Đã xác nhận
 
 - Sau thay đổi giá vốn: `OrderServiceTest` + `ImportTransactionServiceTest`: **11/11 pass**.
 - Sau thay đổi doanh thu theo từng đơn: backend compile toàn bộ module thành công và `OrderServiceTest`: **8/8 pass**.
 - Frontend `npm run build`: thành công sau thay đổi doanh thu cuối cùng.
+- Delivery dashboard, cart, checkout và minigame: frontend `npm run build` thành công sau các thay đổi; build hiện vẫn có cảnh báo CSS cũ và bundle lớn.
+- Test backend tập trung `CartServiceTest`, `MinigamePlayAttemptServiceTest`, `OrderServiceTest`: **12/12 pass**.
+- Integration test được chạy riêng: API đếm tổng quantity giỏ **1/1**, hai lần trả lời Quiz sai bị tính lượt và lần thứ ba bị từ chối **1/1**, voucher được gán theo tài khoản xác thực thay vì userId gửi lên **1/1**. Tổng **3/3 pass**.
 - `git diff --check`: thành công.
 
 ### Cảnh báo và giới hạn
 
 - Frontend build còn cảnh báo CSS cũ `height: 3px;s` và bundle JS minified lớn hơn ngưỡng 500 kB; build vẫn thành công, chưa xử lý vì ngoài phạm vi.
 - Chưa chạy toàn bộ backend test suite.
+- Chưa xác nhận bảng `minigame_play_attempts` được tạo trên Supabase/production; API minigame và cart mới được kiểm thử trên môi trường test.
+- Chưa xác nhận project Supabase đã được resume hoặc thay đổi gói; không có thao tác trên project thật trong phiên này.
 - Chưa chạy browser E2E hoặc gọi API bằng admin token cho endpoint doanh thu mới.
 - Chưa kiểm tra truy vấn doanh thu trên database thật/production; compile không xác nhận JPQL hoạt động runtime trên DB đang dùng.
 - Chưa xác nhận Hibernate đã cập nhật schema `unit_cost` trên database đang chạy.
@@ -286,24 +305,23 @@ Các thay đổi trong các lượt trước nữa gồm tách B2C/C2C, tạo đ
 
 ## 11. Trạng thái Git và thay đổi chưa commit
 
-- Tính đến lần kiểm tra cuối phiên 25/11/2026, các sửa đổi product, stock, order, revenue và test đang ở worktree, **chưa commit**.
-- Các file đang thay đổi/thêm bao gồm:
-  - Backend: `AdminProductController`, `AdminRevenueController` (mới), `DeliveryTrackingRepository`, `OrderItem`, `OrderRepo`, `OrderService`, `RevenueOrderResponse` (mới), `Product`, `ProductRepo`, `ProductRequest`, `ProductResponse`, `ProductService`, `ProductAdminResponse` (mới), `ImportTransactionService`, `OrderServiceTest`, `ImportTransactionServiceTest` (mới).
-  - Frontend: `ImportTransactionManager.tsx`, `ProductManager.tsx`, `RevenueManager.tsx`, `import-transaction.ts`, `product.ts`, `revenue.ts`.
-- Worktree có thể bao gồm các lượt sửa trước đó trong cùng phiên dài; không coi tất cả diff là chỉ riêng doanh thu hoặc giá vốn.
-- Báo cáo này là file mới ở root repo do người dùng yêu cầu.
+- Tại lần cập nhật báo cáo 02/12/2026, các thay đổi dưới đây hiện trong worktree và **chưa commit**. Worktree đã có sửa đổi từ các lượt trước; chỉ phần cart/minigame/voucher và delivery overview được bổ sung trong phiên hôm nay.
+- Backend mới/sửa trong các yêu cầu hôm nay: `CartItemRepo`, `CartService`, `SecurityConfig`, `MinigameController`, `MinigamePlayAttempt`, `MinigamePlayAttemptRepository`, `MinigamePlayAttemptService`, `UserRepo`, `OrderService`; test `CartApiTest`, `MinigameApiTest`, `CartServiceTest`, `MinigamePlayAttemptServiceTest`, `OrderServiceTest`.
+- Frontend mới/sửa trong các yêu cầu hôm nay: `DeliveryRoutes.jsx`, `DeliveryOverview.tsx`, `delivery.css`, `CartContext.tsx`, `AuthContext.tsx`, `header.tsx`, `LoginPage.tsx`, `CartPage.tsx`, `CheckoutPage.tsx`, `ProductDetail.tsx`, `C2CProductDetailPage.tsx`, `MinigamePage.tsx`, `games.css`.
+- Các thay đổi product/stock/order/revenue khác đã tồn tại trong worktree trước phiên này, bao gồm backend/frontend và test liên quan; phải xem `git status --short` và diff mới nhất trước khi tiếp tục, không coi danh sách phía trên là toàn bộ worktree.
+- `ReportPrime_V3.md` được cập nhật tiếp thành bản bàn giao ngày 02/12; không tạo `ReportPrime_V4.md`.
 - Không tạo commit nếu người dùng chưa yêu cầu.
 
 ## 12. Việc nên làm tiếp theo
 
 1. Khi bắt đầu tác vụ mới, đọc báo cáo này, chạy `git status --short`, xem diff liên quan.
-2. Nếu cần chạy hệ thống, kiểm tra debug/runtime session trước, tránh khởi chạy backend thứ hai hoặc thay thế process hiện có.
-3. Restart backend source mới có chủ đích trước khi xác nhận UI/API hoặc schema thực tế.
-4. Đăng nhập admin và kiểm thử `GET /api/admin/revenue/orders?year=2026&month=11`; kiểm tra lọc theo delivered timestamp, sản phẩm, doanh thu, cost/profit snapshot và quyền truy cập.
-5. Xác nhận với người dùng nếu cần tạo/sửa dữ liệu trên Supabase; không thử ghi dữ liệu thật tùy tiện.
+2. Restart backend source mới có chủ đích để xác nhận endpoint `/api/cart/count`, API attempts và Hibernate tạo bảng `minigame_play_attempts` trên đúng môi trường; chưa thử ghi dữ liệu production khi chưa được xác nhận.
+3. Kiểm thử UI thực tế: badge sau thêm nhiều sản phẩm/số lượng và sau checkout; trang tổng quan delivery so với `/orders`; minigame còn/hết lượt và mọi loại trò chơi.
+4. Xác nhận với người dùng trước khi resume/đổi gói hoặc thực hiện bất kỳ thao tác dữ liệu nào trên Supabase.
+5. Đăng nhập admin và kiểm thử `GET /api/admin/revenue/orders?year=2026&month=11`; kiểm tra lọc theo delivered timestamp, sản phẩm, doanh thu, cost/profit snapshot và quyền truy cập.
 6. Admin cần khai báo baseline giá vốn cho từng sản phẩm Official cũ còn tồn và chưa có cost.
-7. Cân nhắc test thêm cho truy vấn API doanh thu: tháng/năm hợp lệ, đơn Official vs C2C, thời điểm tracking, trạng thái `DELIVERED`/`COMPLETED`, snapshot cost thiếu và authorization.
-8. Nếu người dùng muốn tổng header chỉ phản ánh đơn hàng mà không bao gồm xuất kho, cần thay đổi rõ định nghĩa KPI/backend aggregate; hiện tại header vẫn giữ nguyên tổng `Revenue` cũ, vốn cộng cả order và export.
+7. Cân nhắc test thêm truy vấn API doanh thu: tháng/năm hợp lệ, đơn Official vs C2C, thời điểm tracking, trạng thái `DELIVERED`/`COMPLETED`, snapshot cost thiếu và authorization.
+8. Nếu muốn KPI header chỉ phản ánh đơn hàng mà không bao gồm xuất kho, cần thay đổi rõ định nghĩa tổng `Revenue` hiện tại.
 
 ## 13. Quy tắc an toàn và tương thích
 

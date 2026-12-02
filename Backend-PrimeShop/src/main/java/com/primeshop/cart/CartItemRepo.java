@@ -12,6 +12,6 @@ public interface CartItemRepo extends JpaRepository<CartItem, Long> {
     Optional<CartItem> findByCartAndProduct(Cart cart, Product product);
     List<CartItem> findByCart(Cart cart);
 
-    @Query("SELECT COUNT(ci) FROM CartItem ci WHERE ci.cart = :cart")
-    Long countByCart(Cart cart);
+    @Query("SELECT COALESCE(SUM(ci.quantity), 0) FROM CartItem ci WHERE ci.cart = :cart")
+    Long sumQuantityByCart(Cart cart);
 }

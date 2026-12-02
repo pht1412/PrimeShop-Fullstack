@@ -215,6 +215,14 @@ public class OrderService {
         }
 
         cartItemRepo.deleteAll(cartItems);
+        if (cart.getCartItems() != null) {
+            cart.getCartItems().clear();
+        }
+        cart.setVouchers(new ArrayList<>());
+        cart.setDiscount(BigDecimal.ZERO);
+        cart.setTotalPrice(BigDecimal.ZERO);
+        cart.setFinalAmount(BigDecimal.ZERO);
+        cartRepo.save(cart);
 
         return responses;
     }

@@ -124,20 +124,14 @@ public class CartService {
     }
 
     public Long getCartItemCount() {
-        try {
         String username = SecurityContextHolder.getContext().getAuthentication().getName();
         User user = userRepo.findByUsername(username).orElseThrow(() -> new RuntimeException("User not found!"));
-            Cart cart = cartRepo.findByUser(user).orElseGet(() -> {
-                // Create new cart if not exists
-                Cart newCart = new Cart(user);
-                return cartRepo.save(newCart);
-            });
-        
-        return cartItemRepo.countByCart(cart);
-        } catch (Exception e) {
-            System.err.println("Error in getCartItemCount: " + e.getMessage());
-            return 0L; // Return 0 instead of throwing exception
-        }
+        Cart cart = cartRepo.findByUser(user).orElseGet(() -> {
+            Cart newCart = new Cart(user);
+            return cartRepo.save(newCart);
+        });
+
+        return cartItemRepo.sumQuantityByCart(cart);
     }
 
     public void applyVoucherToCart(Long cartId, String voucherCode) {

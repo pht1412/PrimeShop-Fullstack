@@ -7,6 +7,7 @@ import {
 import "../assets/css/header.css";
 import logo from "../assets/images/P.png";
 import { useAuth } from "../context/AuthContext";
+import { useCart } from "../context/CartContext";
 import Swal from "sweetalert2";
 
 
@@ -14,8 +15,8 @@ const Header = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false); 
   const { user, logout } = useAuth();
+  const { cartItemCount } = useCart();
   const [searchTerm, setSearchTerm] = useState(""); 
-  const [cartItemCount, setCartItemCount] = useState(0); 
   const navigate = useNavigate();
 
   // Logic phát hiện cuộn chuột
@@ -115,8 +116,7 @@ const Header = () => {
           <Link to="/cart" className="action-btn">
             <div style={{position: 'relative'}}>
                <FaShoppingCart className="icon"/>
-               {/* Badge số lượng (Giả lập số 2 cho đẹp nếu chưa có logic cart) */}
-               <span className="cart-badge">{cartItemCount > 0 ? cartItemCount : 0}</span>
+               <span className="cart-badge">{cartItemCount}</span>
             </div>
             <span>Giỏ hàng</span>
           </Link>

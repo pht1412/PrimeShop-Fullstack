@@ -56,6 +56,7 @@ public class MinigameApiTest extends BaseTest {
         String payload = "{ \"userId\": " + userId + ", \"answers\": " + answersJson + " }";
 
         var request = mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", gameId.trim())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload));
@@ -108,6 +109,7 @@ public class MinigameApiTest extends BaseTest {
             int choice, String label, String description) throws Exception {
         String payload = "{ \"userId\": 1, \"answers\": [" + choice + "] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "tai_xiu")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
@@ -130,18 +132,18 @@ public class MinigameApiTest extends BaseTest {
                 .andExpect(status().isUnauthorized());
     }
 
-    // ❌ BUG: userId âm phải bị từ chối
     @Test
-    @DisplayName("testPlayMillionaire_ThatBai_UserIdAm_KhongBiTuChoi")
-    public void testPlayMillionaire_ThatBai_UserIdAm_KhongBiTuChoi() throws Exception {
+    @DisplayName("Bỏ qua userId từ request và gán voucher theo tài khoản đăng nhập")
+    public void ignoresClientUserIdWhenCreatingMinigameVoucher() throws Exception {
         String payload = "{ \"userId\": -1, \"answers\": [0, 1, 0, 0, 1] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "who_wants_to_be_millionaire")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
-                // BUG: userId âm phải trả về 400, nhưng API xử lý bình thường
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("userId không hợp lệ!"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.voucher.userId").value(org.hamcrest.Matchers.not(-1)));
     }
 
     // ❌ BUG: Khi thắng phải trao voucher có code và giá trị giảm
@@ -150,6 +152,7 @@ public class MinigameApiTest extends BaseTest {
     public void testPlayMillionaire_ThatBai_ThangKhongCoVoucher_ChuaImplement() throws Exception {
         String payload = "{ \"userId\": 1, \"answers\": [0, 1, 0, 0, 1] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "who_wants_to_be_millionaire")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
@@ -166,6 +169,7 @@ public class MinigameApiTest extends BaseTest {
     public void testPlayLuckyWheel_ThatBai_KetQuaThieuTruongPrize() throws Exception {
         String payload = "{ \"userId\": 1, \"answers\": [] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "lucky_wheel")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
@@ -193,6 +197,7 @@ public class MinigameApiTest extends BaseTest {
     public void testPlayQuiz_ThatBai_KetQuaThieuTruongScore() throws Exception {
         String payload = "{ \"userId\": 1, \"answers\": [0, 1, 0] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "quiz")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
@@ -207,6 +212,7 @@ public class MinigameApiTest extends BaseTest {
     public void testPlayTaiXiu_ThatBai_KetQuaThieuTruongIsValid() throws Exception {
         String payload = "{ \"userId\": 1, \"answers\": [0] }";
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", "tai_xiu")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
@@ -241,11 +247,45 @@ public class MinigameApiTest extends BaseTest {
         String payload = "{ \"userId\": " + userId + ", \"answers\": " + answersJson + " }";
 
         mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", getUserToken())
                 .param("gameId", gameId.trim())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(payload))
                 .andExpect(status().isOk())
                 // Kỳ vọng trường bug tồn tại - sẽ FAIL vì API chưa có
                 .andExpect(jsonPath("$." + expectedField).exists());
+    }
+
+    @Test
+    @DisplayName("Hai lượt trả lời sai vẫn được tính, lượt thứ ba bị từ chối")
+    public void wrongQuizAnswersConsumeAttemptsAndThirdSubmissionIsRejected() throws Exception {
+        String token = getUserToken();
+        String payload = "{ \"answers\": [1, 0, 1] }";
+
+        mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", token)
+                .param("gameId", "quiz")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.attemptsRemaining").value(1));
+
+        mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", token)
+                .param("gameId", "quiz")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.attemptsRemaining").value(0));
+
+        mockMvc.perform(post("/api/minigame/play")
+                .header("Authorization", token)
+                .param("gameId", "quiz")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.attemptsRemaining").value(0));
     }
 }

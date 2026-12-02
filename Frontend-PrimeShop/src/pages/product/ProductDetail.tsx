@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { useCartStore } from "../../store/cartStore";
+import { useCart } from "../../context/CartContext";
 import styles from "./styles/ProductsDetails.module.css";
 import api from "../../api/api";
 import { Product } from "../../components/product-card/product-card";
@@ -32,6 +33,7 @@ const ProductDetailPage: React.FC = () => {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { addToCart } = useCartStore();
+  const { updateCartCount } = useCart();
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [productImages, setProductImages] = useState<string[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -75,6 +77,7 @@ const ProductDetailPage: React.FC = () => {
 
     try {
       await api.post("/cart/add", { productSlug: product?.slug, quantity: 1 });
+      await updateCartCount();
       addToCart({ ...product, quantity: 1 } as any); 
       toast.success(`Đã thêm vào giỏ hàng!`);
     } catch (err) {

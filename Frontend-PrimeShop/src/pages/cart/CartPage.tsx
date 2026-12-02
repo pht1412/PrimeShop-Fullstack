@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import Button from '@mui/material/Button';
 import VoucherComboBox from '../../components/VoucherComboBox';
+import { useCart } from '../../context/CartContext';
 
 interface Voucher {
   id: number;
@@ -32,6 +33,7 @@ interface VoucherInfo {
 }
 
 const CartPage = () => {
+  const { updateCartCount } = useCart();
   const [cart, setCart] = useState<Cart | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedVouchers, setSelectedVouchers] = useState<Voucher[]>([]);
@@ -45,6 +47,7 @@ const CartPage = () => {
       setLoading(true);
       const res = await api.get("/cart");
       setCart(res.data);
+      await updateCartCount();
       setShippingFee(res.data.shippingFee || 0);
       setTotalDiscount(res.data.discount || 0);
       setVoucherInfoList(res.data.appliedVouchers || []);
@@ -59,7 +62,7 @@ const CartPage = () => {
 
   useEffect(() => {
     fetchCart();
-  }, []);
+  }, [updateCartCount]);
 
   const updateQuantity = async (productSlug: string, delta: number) => {
     try {

@@ -5,7 +5,6 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import "../../components/Login-register/style.css";
 import api from "../../api/api";
 import { useAuth } from "../../context/AuthContext";
-import { useCart } from "../../context/CartContext";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import Swal from "sweetalert2";
@@ -41,16 +40,7 @@ const LoginPage = () => {
       const res = await api.post("/auth/login", loginData);
       const { token, user } = res.data;
       
-      // Get cart item count if available
-      let cartItemCount = 0;
-      try {
-        const cartRes = await api.get("/cart/count");
-        cartItemCount = cartRes.data || 0;
-      } catch (cartError) {
-        console.log("Could not fetch cart count:", cartError);
-      }
-      
-      login(user, token, cartItemCount);
+      login(user, token);
       Swal.fire({
         icon: 'success',
         title: 'Đăng nhập thành công!',

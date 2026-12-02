@@ -7,6 +7,7 @@ import api from "../../api/api";
 import { User } from "../../types/user";
 import { useNavigate } from "react-router-dom";
 import Swal from "sweetalert2";
+import { useCart } from "../../context/CartContext";
 import {
   TextField,
   Select,
@@ -87,6 +88,7 @@ const CheckoutPage = () => {
   const [appliedVouchers, setAppliedVouchers] = useState<Voucher[]>([]);
   const navigate = useNavigate();
   const location = useLocation();
+  const { updateCartCount } = useCart();
 
   // Vietnamese cities and districts data
   const cities = [
@@ -376,6 +378,7 @@ const CheckoutPage = () => {
 
       console.log("📦 Order data:", orderData);
       await api.post("/order/create", orderData);
+      await updateCartCount();
       
       Swal.fire({
         title: "Đặt hàng thành công!",

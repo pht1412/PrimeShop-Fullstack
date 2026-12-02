@@ -10,6 +10,18 @@ interface Question {
   options: string[];
 }
 
+interface MinigameResponse {
+  success: boolean;
+  message?: string;
+  voucher?: any;
+  attemptsRemaining?: number;
+}
+
+const createMemoryDeck = (items: string[]) =>
+  [...items, ...items]
+    .sort(() => Math.random() - 0.5)
+    .map((item, idx) => ({ id: idx, content: item, isFlipped: false, isMatched: false }));
+
 const MinigamePage: React.FC = () => {
   const { gameId } = useParams();
   const navigate = useNavigate();
@@ -17,7 +29,8 @@ const MinigamePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   
   // State quản lý kết quả
-  const [result, setResult] = useState<{ success: boolean; message?: string; voucher?: any } | null>(null);
+  const [result, setResult] = useState<MinigameResponse | null>(null);
+  const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
   
   // State riêng cho từng game
   const [quizAnswers, setQuizAnswers] = useState<number[]>([]);
@@ -46,20 +59,20 @@ const MinigamePage: React.FC = () => {
         return;
     }
 
-    api.get(`/minigame/questions?gameId=${gameId}`)
-      .then(res => {
-        const qList = res.data.questions || [];
+    Promise.all([
+      api.get('/minigame/questions', { params: { gameId } }),
+      api.get('/minigame/attempts', { params: { gameId } })
+    ])
+      .then(([questionsResponse, attemptsResponse]) => {
+        const qList = questionsResponse.data.questions || [];
         setQuestions(qList);
+        setAttemptsRemaining(attemptsResponse.data.remaining);
         
         // Init state game
-        if (gameId === 'who_wants_to_be_millionaire') {
+        if (gameId === 'who_wants_to_be_millionaire' || gameId === 'quiz') {
             setQuizAnswers(Array(qList.length).fill(-1));
         } else if (gameId === 'memory_card' && qList.length > 0) {
-            const items = qList[0].options;
-            const deck = [...items, ...items]
-                .sort(() => Math.random() - 0.5)
-                .map((item, idx) => ({ id: idx, content: item, isFlipped: false, isMatched: false }));
-            setCards(deck);
+            setCards(createMemoryDeck(qList[0].options));
         }
       })
       .catch(err => {
@@ -71,10 +84,9 @@ const MinigamePage: React.FC = () => {
 
   // 2. Xử lý nhận thưởng chung
   const handleClaimReward = async (customAnswers: number[] = []) => {
+      if (attemptsRemaining === 0) return;
       try {
-        const userData = localStorage.getItem("user");
-        const userId = userData ? JSON.parse(userData).id : 1;
-        const res = await api.post(`/minigame/play?gameId=${gameId}`, { answers: customAnswers, userId });
+        const res = await api.post('/minigame/play', { answers: customAnswers }, { params: { gameId } });
         
         // --- QUAN TRỌNG: CẬP NHẬT GIAO DIỆN TỪ KẾT QUẢ SERVER ---
         
@@ -83,9 +95,26 @@ const MinigamePage: React.FC = () => {
             setDiceValues(res.data.dice);
         }
 
+        if (typeof res.data.attemptsRemaining === 'number') {
+            setAttemptsRemaining(res.data.attemptsRemaining);
+        }
+        if (gameId === 'memory_card' && !res.data.success && res.data.attemptsRemaining > 0) {
+            setCards(createMemoryDeck(questions[0].options));
+            setFlippedIndices([]);
+            setMatchedPairs([]);
+        }
         setResult(res.data);
-      } catch (err) {
-        setResult({ success: false, message: "Lỗi kết nối!" });
+      } catch (error) {
+        const response = (error as {
+          response?: { data?: { message?: string; attemptsRemaining?: number } };
+        }).response;
+        if (typeof response?.data?.attemptsRemaining === 'number') {
+          setAttemptsRemaining(response.data.attemptsRemaining);
+        }
+        setResult({
+          success: false,
+          message: response?.data?.message || "Lỗi kết nối!"
+        });
       } finally {
           setIsSpinning(false); // Dừng quay
       }
@@ -127,6 +156,7 @@ const MinigamePage: React.FC = () => {
 
   // --- GAME LOGIC: MEMORY CARD ---
   const handleCardClick = (idx: number) => {
+      if (attemptsRemaining === 0 || result?.success) return;
       if (flippedIndices.length >= 2 || cards[idx].isFlipped || cards[idx].isMatched) return;
       
       const newCards = [...cards];
@@ -183,7 +213,7 @@ const MinigamePage: React.FC = () => {
                     variant="contained" 
                     className="spin-btn-action" 
                     onClick={spinWheel} 
-                    disabled={isSpinning || !!result?.success}
+                    disabled={isSpinning || !!result?.success || attemptsRemaining === 0}
                   >
                       {isSpinning ? "ĐANG QUAY..." : "QUAY NGAY 🎲"}
                   </Button>
@@ -204,7 +234,7 @@ const MinigamePage: React.FC = () => {
                       <div className={`bet-box ${taiXiuChoice === 0 ? 'selected' : ''}`} onClick={() => setTaiXiuChoice(0)}>TÀI (11-17)</div>
                       <div className={`bet-box ${taiXiuChoice === 1 ? 'selected' : ''}`} onClick={() => setTaiXiuChoice(1)}>XỈU (4-10)</div>
                   </div>
-                  <Button variant="contained" className="game-btn" onClick={rollDice} disabled={isRolling || taiXiuChoice === null || !!result?.success}>
+                  <Button variant="contained" className="game-btn" onClick={rollDice} disabled={isRolling || taiXiuChoice === null || !!result?.success || attemptsRemaining === 0}>
                       {isRolling ? "Đang lắc..." : "MỞ BÁT"}
                   </Button>
               </div>
@@ -240,12 +270,12 @@ const MinigamePage: React.FC = () => {
                           }}
                       >
                           {q.options.map((opt, oidx) => (
-                              <FormControlLabel key={oidx} value={oidx} control={<Radio />} label={opt} disabled={!!result?.success} />
+                              <FormControlLabel key={oidx} value={oidx} control={<Radio />} label={opt} disabled={!!result?.success || attemptsRemaining === 0} />
                           ))}
                       </RadioGroup>
                   </div>
               ))}
-              <Button className="minigame-submit-btn" variant="contained" onClick={() => handleClaimReward(quizAnswers)} disabled={quizAnswers.includes(-1) || !!result?.success}>
+              <Button className="minigame-submit-btn" variant="contained" onClick={() => handleClaimReward(quizAnswers)} disabled={quizAnswers.includes(-1) || !!result?.success || attemptsRemaining === 0}>
                   Trả lời
               </Button>
           </div>
@@ -314,6 +344,14 @@ const MinigamePage: React.FC = () => {
           {gameId === 'memory_card' && "🎴 Thử Tài Trí Nhớ"}
           {gameId === 'who_wants_to_be_millionaire' && "💡 Ai Là Triệu Phú"}
       </div>
+
+      {attemptsRemaining !== null && (
+        <Alert severity={attemptsRemaining === 0 ? 'warning' : 'info'} className="minigame-attempts">
+          {attemptsRemaining === 0
+            ? 'Bạn đã sử dụng hết 2 lượt chơi trò này.'
+            : `Bạn còn ${attemptsRemaining} lượt chơi trò này.`}
+        </Alert>
+      )}
 
       {renderGameContent()}
     </div>

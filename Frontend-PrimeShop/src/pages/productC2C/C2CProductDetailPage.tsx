@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { C2CProductResponse, getC2CProduct } from '../../api/c2c.api';
 import api from '../../api/api';
 import { useAuth } from '../../context/AuthContext';
+import { useCart } from '../../context/CartContext';
 import './styles/c2c-product-detail-page.css'; // File CSS "tỉ mỉ"
 import { FaMapMarkerAlt, FaToolbox, FaShieldAlt, FaComments } from 'react-icons/fa';
 import { Button } from '@mui/material';
@@ -16,6 +17,7 @@ const C2CProductDetailPage: React.FC = () => {
   // 1. Lấy ID từ URL
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const { updateCartCount } = useCart();
   const navigate = useNavigate();
   
   // 2. States
@@ -70,6 +72,7 @@ const C2CProductDetailPage: React.FC = () => {
     }
     try {
       await api.post('/cart/add', { productSlug: product.slug, quantity: 1 });
+      await updateCartCount();
       await Swal.fire('Đã thêm vào giỏ', 'Sản phẩm đã được thêm vào giỏ hàng.', 'success');
       navigate('/cart');
     } catch (error) {
