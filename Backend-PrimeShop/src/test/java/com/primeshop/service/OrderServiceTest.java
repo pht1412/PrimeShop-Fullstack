@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
@@ -40,6 +41,7 @@ import com.primeshop.order.OrderResponse;
 import com.primeshop.order.OrderService;
 import com.primeshop.order.OrderStatus;
 import com.primeshop.order.PaymentStatus;
+import com.primeshop.order.RevenueOrderResponse;
 import com.primeshop.product.Product;
 import com.primeshop.product.ProductRepo;
 import com.primeshop.seller.SellerProfile;
@@ -264,6 +266,55 @@ class OrderServiceTest {
 
         assertEquals(OrderStatus.COMPLETED, response.getOrderStatus());
         verify(trackingRepo).save(any(DeliveryTracking.class));
+    }
+
+    @Test
+    void officialRevenueOrdersIncludeDeliveryTimeAndProfitBreakdown() {
+        Order order = order(99L, OrderStatus.DELIVERED, Order.PaymentType.CASH);
+        order.setTotalAmount(new BigDecimal("200.00"));
+        order.setFinalAmount(new BigDecimal("180.00"));
+        OrderItem item = new OrderItem();
+        item.setProductName("Official headphones");
+        item.setQuantity(2);
+        item.setTotalPrice(new BigDecimal("180.00"));
+        item.setUnitCost(new BigDecimal("70.00"));
+        order.getOrderItems().add(item);
+
+        LocalDateTime start = LocalDateTime.of(2025, 6, 1, 0, 0);
+        LocalDateTime end = LocalDateTime.of(2025, 7, 1, 0, 0);
+        LocalDateTime deliveredAt = LocalDateTime.of(2025, 6, 12, 14, 30);
+        DeliveryTracking tracking = new DeliveryTracking();
+        tracking.setOrder(order);
+        tracking.setTimestamp(deliveredAt);
+        when(orderRepo.findRevenueOrders(
+            eq(SellerProfile.OFFICIAL_SHOP_NAME),
+            eq(List.of(OrderStatus.DELIVERED, OrderStatus.COMPLETED)),
+            eq(OrderStatus.DELIVERED),
+            eq(start),
+            eq(end)
+        )).thenReturn(List.of(order));
+        when(trackingRepo
+            .findByOrderIdInAndStatusAndTimestampGreaterThanEqualAndTimestampLessThanOrderByTimestampDesc(
+                List.of(99L), OrderStatus.DELIVERED, start, end))
+            .thenReturn(List.of(tracking));
+
+        List<RevenueOrderResponse> responses = orderService.getOfficialRevenueOrders(2025, 6);
+
+        assertEquals(1, responses.size());
+        assertEquals(deliveredAt, responses.get(0).getDeliveredAt());
+        assertEquals(new BigDecimal("180.00"), responses.get(0).getRevenue());
+        assertEquals(new BigDecimal("140.00"), responses.get(0).getCostOfGoods());
+        assertEquals(new BigDecimal("40.00"), responses.get(0).getProfit());
+        assertEquals("Official headphones", responses.get(0).getItems().get(0).productName());
+    }
+
+    @Test
+    void officialRevenueOrdersRejectInvalidMonth() {
+        assertThrows(ResponseStatusException.class,
+            () -> orderService.getOfficialRevenueOrders(2025, 13));
+
+        verify(orderRepo, never()).findRevenueOrders(
+            any(), any(), any(), any(), any());
     }
 
     private OrderRequest validRequest() {
