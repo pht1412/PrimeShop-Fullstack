@@ -270,3 +270,30 @@ Các file trong `target/` là generated output; không coi đó là source code 
 ## Ưu tiên cho phiên làm việc tiếp theo
 
 Các service còn thấp cần ưu tiên tăng coverage: **AuthService (25%), UserService (37%), CategoryService (45,5%), ExportTransactionService (44,2%) và WalletServiceImpl (46,2%)**.
+
+## 13. Phiên làm việc ngày 22/12/2026 — cấu hình secrets và kết nối Supabase
+
+### Thay đổi cấu hình
+
+- Externalize JWT, VNPay, PayPal, MoMo, database và SSL credentials khỏi cấu hình được commit; bổ sung `Backend-PrimeShop/.env.example`.
+- Chuyển VNPay config từ hằng số hard-code sang Spring configuration injection.
+- Cập nhật bootstrap để đọc `.env`, hỗ trợ các biến `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`; profile `test` dùng H2 riêng và không nhận datasource từ cấu hình production.
+- Khi thiếu `JWT_SECRET`, profile `prod` dừng với thông báo rõ ràng; dev/test có giá trị local/test-only. Sửa property SSL sang `server.ssl.enabled`.
+- Cập nhật hướng dẫn thiết lập trong README và VNPay guide.
+
+### Kiểm thử và chẩn đoán runtime
+
+- Backend compile thành công.
+- Service tests: **84 tests, 0 failures, 0 errors**.
+- Đã khởi động backend với profile `test` trên H2; health endpoint trả HTTP 200. Có cảnh báo DDL của một số entity khi chạy H2, nên kết quả này chỉ xác nhận khởi động/context, không thay thế integration test với PostgreSQL.
+- Lỗi `Could not resolve placeholder 'JWT_SECRET'` phát sinh do secret chưa được cung cấp sau khi chuyển sang externalized configuration; đây là lỗi cấu hình độc lập với database.
+- Với lỗi PostgreSQL `The connection attempt failed`, DNS phân giải được nhưng TCP direct connection không tới được từ máy local. Supabase SQL Editor chạy `select now()` thành công. Dashboard Connect ghi Direct Connection mặc định dùng IPv6 và Session Pooler là đường thay thế cho mạng IPv4.
+- Người dùng chọn Session Pooler và xác nhận ứng dụng đã chạy. Điều này hỗ trợ kết luận rằng lỗi DB nhiều khả năng nằm ở đường kết nối Direct IPv6/network; không đủ bằng chứng khẳng định Supabase paused là nguyên nhân của lần lỗi này. Việc pause trước đó vẫn có thể làm DB tạm thời không truy cập được cho đến khi resume hoàn tất.
+
+### Lưu ý bảo mật và việc còn lại
+
+- Không ghi credentials, database URL có credentials hoặc nội dung `.env` vào báo cáo/repository.
+- Một screenshot trong phiên có hiển thị database password; nếu chưa làm, cần reset password và chỉ cập nhật giá trị mới trong `.env` local. Không chia sẻ connection string chứa password.
+- Dùng đúng host, port, database và username từ Session Pooler dashboard; ưu tiên các biến `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, tránh giữ song song hai bộ biến datasource cũ/mới.
+- `application-prod.yml` hiện dùng `spring.jpa.hibernate.ddl-auto: update`; khởi động production có thể cập nhật schema.
+- Những thay đổi cấu hình/tài liệu trong phiên này chưa được commit. Chưa xác nhận runtime production trực tiếp từ phiên agent; việc ứng dụng chạy qua Session Pooler do người dùng xác nhận.

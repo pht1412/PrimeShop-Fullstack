@@ -87,6 +87,9 @@ cd Backend-PrimeShop
 > 🌐 **Backend Server**: `http://localhost:8080`  
 > 📖 **Swagger API Docs**: `http://localhost:8080/swagger-ui.html`
 
+> ⚠️ Không commit credential trong `application.properties`, `application.yaml` hoặc `.env`.
+> Sao chép `Backend-PrimeShop/.env.example` thành `Backend-PrimeShop/.env`, sau đó điền database và payment credentials cho môi trường local.
+
 ---
 
 ### 2️⃣ Chạy Frontend (React + Vite)

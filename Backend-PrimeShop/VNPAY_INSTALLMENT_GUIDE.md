@@ -26,8 +26,8 @@ Hệ thống VNPay Installment cho phép khách hàng thanh toán trả góp đ�
 
 ```properties
 # VNPay Configuration
-vnpay.tmn-code=P8WZY8S4
-vnpay.secret-key=AYAZFPB4UZMSBE23W110JC1WPVMG0DOV
+vnpay.tmn-code=${VNPAY_TMN_CODE}
+vnpay.secret-key=${VNPAY_SECRET_KEY}
 vnpay.pay-url=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
 vnpay.return-url=http://localhost:5173/payment-result
 vnpay.ipn-url=http://localhost:8080/api/payment/vnpay/installment/callback

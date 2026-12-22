@@ -26,16 +26,15 @@ public class VNPayService {
     
     private final VNPayUtil vnPayUtil;
     private final PaymentTransactionRepo paymentTransactionRepo;
-    // Đã loại bỏ Environment env vì không cần thiết nữa
     private final OrderService orderService;
     private final SecurityUtils securityUtils;
+    private final VNPayConfig vnPayConfig;
 
     public String createPaymentUrl(PaymentRequest request) throws UnsupportedEncodingException {
-        // Lấy trực tiếp từ Config Class để tránh lỗi "Invisible Space"
-        String vnp_TmnCode = VNPayConfig.VNP_TMN_CODE;
-        String vnp_Url = VNPayConfig.VNP_URL;
-        String vnp_ReturnUrl = VNPayConfig.VNP_RETURN_URL;
-        String secretKey = VNPayConfig.VNP_HASH_SECRET;
+        String vnp_TmnCode = vnPayConfig.getTmnCode();
+        String vnp_Url = vnPayConfig.getPayUrl();
+        String vnp_ReturnUrl = vnPayConfig.getReturnUrl();
+        String secretKey = vnPayConfig.getHashSecret();
 
         Map<String, String> vnpParams = new HashMap<>();
         vnpParams.put("vnp_Version", VNPayConfig.VNP_VERSION);
@@ -114,7 +113,7 @@ public class VNPayService {
         }
 
         // 4. Hash và so sánh
-        String secretKey = VNPayConfig.VNP_HASH_SECRET;
+        String secretKey = vnPayConfig.getHashSecret();
         String expectedHash = vnPayUtil.hmacSHA512(secretKey, hashData.toString());
 
         // DEBUG: In ra để kiểm tra nếu vẫn lỗi (Xóa sau khi fix xong)
